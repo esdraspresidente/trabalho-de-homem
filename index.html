@@ -644,7 +644,7 @@ const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hid
    recarrega só a tabela que mudou. Evita consulta a cada tela. */
 const S = {
   cfg:null, clientes:[], prestadores:[], orcs:[], itens:[], servicos:[], agendas:[], receb:[], vinc:[], gastos:[], transf:[], creditos:[], resgates:[],
-  dil:[], blq:[], dilOk:true, carteiras:[],
+  dil:[], blq:[], dilOk:true, carteiras:[], cartoes:[],
 };
 const TAB = {
   clientes:['tdh_clientes','&order=nome.asc.nullslast'], prestadores:['tdh_prestadores','&order=nome.asc'],
@@ -666,6 +666,10 @@ async function load(...keys){
 async function loadCarteiras(){
   try { S.carteiras = await db.cols('fin_carteiras', 'id,nome,tdh_uso', '&tdh_uso=not.is.null&ativo=eq.true&order=tdh_uso.asc,nome.asc') || []; }
   catch(e) { console.warn('carteiras', e); S.carteiras = []; }
+  // Cartão de crédito da PJ (fin_cartoes.tdh_uso, 28/11/2026). Mesmo
+  // cartão do Fullfin: a compra chega lá direto na fatura dele.
+  try { S.cartoes = await db.cols('fin_cartoes', 'id,nome,tdh_uso', '&tdh_uso=not.is.null&ativo=eq.true&order=nome.asc') || []; }
+  catch(e) { console.warn('cartoes', e); S.cartoes = []; }
 }
 async function loadCfg(){ const r = await db.sel('tdh_config', '&id=eq.1'); S.cfg = r?.[0] || null; return S.cfg; }
 
@@ -1965,7 +1969,10 @@ async function criarServico(){
     if (credLoja) {
       const loja = saldosLoja().find(x => x.chave === lojaChave(credLoja))?.nome || credLoja;
       [gNovo] = await db.ins('tdh_gastos', { servico_id:s.id, valor:mat, data:(feito ? rec : '') || hoje(), categoria:'material',
-        descricao:'Material (crédito ' + loja + ')', imprevisto:false, credito_loja:loja, credito_valor:credVal, ...contaPatch(contaMat) });
+        descricao:'Material (crédito ' + loja + ')', imprevisto:false, credito_loja:loja, credito_valor:credVal, ...contaPatch(contaMat),
+        // Esta tela não pergunta a forma do resto do material: PIX, que é o
+        // usual. Pago todo com crédito, nada saiu de conta, então sem forma.
+        forma_pagamento: contaMat === 'pj' && credVal >= mat - 0.004 ? null : 'PIX' });
       S.gastos.push(gNovo); await load('transf');
     }
     if (val > 0) {
@@ -2147,7 +2154,15 @@ const GCAL_FUNCTION = null;
 function gcalSync(sid){ if (!GCAL_FUNCTION) return; }
 
 // Recebimentos
-const FORMAS = ['PIX','Dinheiro','Cartão','Transferência','Boleto'];
+// 28/11/2026: "Cartão" virou "Débito" e "Crédito". O Fullfin separa os
+// dois, e a forma agora vai pronta daqui para lá (lançamento completo).
+// Mesma lista na function tdh-voz (previmater-ops): mudou aqui, muda lá.
+const FORMAS = ['PIX','Dinheiro','Débito','Crédito','Transferência','Boleto'];
+// Chips de forma para gasto e repasse. Abre em PIX quando não há forma
+// gravada: é como ele paga quase tudo, e sem forma o Fullfin marca o
+// lançamento como incompleto.
+const chipsForma = (id, v) => `<div class="field" id="${id}-box"><label>Forma</label><div class="chips" id="${id}">${FORMAS.map(f =>
+  `<button class="chip ${(v || 'PIX') === f ? 'on' : ''}" onclick="chipUnico(this)">${f}</button>`).join('')}</div></div>`;
 // pre: comando de voz. Já vem como recebido (data falada) e com o valor
 // falado — inclusive em lançamento previsto com valor diferente, quando o
 // cliente pagou outro valor; a sobra aparece em "lançar diferença".
@@ -2265,7 +2280,7 @@ function modalVinc(sid, vid){
       <div class="hint">"A definir" marca que precisa de alguém, mesmo antes de saber quem.</div></div>
     <div class="f2"><div class="field"><label>Função</label><input class="in" id="vc-fun" value="${esc(v?.funcao || '')}" placeholder="Ex.: eletricista"></div>
       <div class="field"><label>Repasse (R$)</label><input class="in num" id="vc-val" inputmode="numeric" data-money value="${v ? moneyIn(v.valor_repasse) : ''}"></div></div>
-    ${v?.repasse_status === 'pago' ? `<div class="field"><label>Saiu de</label>${segConta('vc-conta', v.carteira_id || v.conta)}</div>` : ''}
+    ${v?.repasse_status === 'pago' ? `<div class="field"><label>Saiu de</label>${segConta('vc-conta', v.carteira_id || v.conta)}</div>${chipsForma('vc-forma', v.forma_pagamento)}` : ''}
     <div class="btns"><button class="btn btn-p" style="flex:1" onclick="salvarVinc('${sid}', ${v ? `'${v.id}'` : 'null'})">Salvar</button>
       ${v ? `<button class="btn btn-d" onclick="excluirVinc('${v.id}')">${ic('trash')}</button>` : ''}</div>
     ${v?.repasse_status === 'pago' && !serv(sid)?.finalizado_em ? `<button class="btn btn-g btn-w" style="margin-top:8px" onclick="desfazerRepasse('${v.id}')">Desfazer "pago"</button>` : ''}`);
@@ -2275,7 +2290,7 @@ function vcPre(){ const p = prestador(fv('vc-pre')); if (!p) return;
   if (!fv('vc-val') && num(p.diaria_padrao)) $('vc-val').value = moneyIn(p.diaria_padrao); }
 async function salvarVinc(sid, vid){
   const row = { prestador_id:fv('vc-pre') || null, funcao:fv('vc-fun').trim() || null, valor_repasse:parseMoney(fv('vc-val')) };
-  if ($('vc-conta')) Object.assign(row, contaPatch(segVal('vc-conta')));
+  if ($('vc-conta')) Object.assign(row, contaPatch(segVal('vc-conta')), { forma_pagamento:chipSel('vc-forma') });
   const ok = await act(async () => {
     if (vid) { const [n] = await db.upd('tdh_servico_prestadores', eqId(vid), row); Object.assign(S.vinc.find(x => x.id === vid), n); }
     else S.vinc.push(...await db.ins('tdh_servico_prestadores', { ...row, servico_id:sid }));
@@ -2290,17 +2305,18 @@ function pagarRepasse(vid, pre){
       <div style="font-weight:700;overflow-wrap:anywhere">${esc(p.pix)}</div></div><button class="btn btn-sm btn-s" onclick="copiarPix('${p.id}')">${ic('copy')} Copiar</button></div>` : ''}
     <div class="field"><label>Data</label><input class="in" type="date" id="pg-data" value="${pc.data || hoje()}"></div>
     <div class="field"><label>Saiu de</label>${segConta('pg-conta', pre ? pc.conta : (v.carteira_id || v.conta))}</div>
+    ${chipsForma('pg-forma', pc.forma || v.forma_pagamento)}
     <button class="btn btn-p btn-w" onclick="confirmaRepasse('${vid}')">${ic('check')} Confirmar pagamento</button>`);
 }
 async function confirmaRepasse(vid){
   const v = S.vinc.find(x => x.id === vid), d = fv('pg-data'); if (!d) return toast('Escolha a data.', true);
-  const ok = await act(async () => { const [n] = await db.upd('tdh_servico_prestadores', eqId(vid), { repasse_status:'pago', repassado_em:d, ...contaPatch(segVal('pg-conta')) }); Object.assign(v, n); return true; }, 'Repasse lançado.');
+  const ok = await act(async () => { const [n] = await db.upd('tdh_servico_prestadores', eqId(vid), { repasse_status:'pago', repassado_em:d, forma_pagamento:chipSel('pg-forma'), ...contaPatch(segVal('pg-conta')) }); Object.assign(v, n); return true; }, 'Repasse lançado.');
   if (!ok) return;
   if (v.conta === 'pf') modalAcerto('repasse', vid); else { closeModal(); rerender(); }
 }
 async function desfazerRepasse(vid){
   const v = S.vinc.find(x => x.id === vid);
-  const ok = await act(async () => { const [n] = await db.upd('tdh_servico_prestadores', eqId(vid), { repasse_status:'pendente', repassado_em:null, ...contaPatch('pj') }); Object.assign(v, n); await load('transf'); return true; });
+  const ok = await act(async () => { const [n] = await db.upd('tdh_servico_prestadores', eqId(vid), { repasse_status:'pendente', repassado_em:null, forma_pagamento:null, ...contaPatch('pj') }); Object.assign(v, n); await load('transf'); return true; });
   if (ok) { closeModal(); rerender(); }
 }
 function excluirVinc(vid){ closeModal();
@@ -2337,16 +2353,30 @@ const ACERTO_TXT = { retirada:'ficou comigo', devolvido:'devolvi à PJ', reembol
 // Conta de onde saiu / onde caiu. v pode ser o id da carteira (lançamento
 // novo) ou 'pj'/'pf' (lançamento antigo e comando de voz): nesse caso abre
 // na primeira conta daquele tipo. Sem contas carregadas, volta o PJ/PF.
-const cartTipo = v => v === 'pj' || v === 'pf' ? v : (S.carteiras.find(c => c.id === v)?.tdh_uso || 'pj');
+// "cartao:<id>" = compra no cartão de crédito da PJ (só no gasto). Conta
+// como PJ: a dívida é da empresa, então não gera acerto com a PF.
+const ehCartaoVal = v => String(v || '').startsWith('cartao:');
+const cartTipo = v => v === 'pj' || v === 'pf' ? v : ehCartaoVal(v) ? (S.cartoes.find(c => 'cartao:' + c.id === v)?.tdh_uso || 'pj')
+  : (S.carteiras.find(c => c.id === v)?.tdh_uso || 'pj');
 const cartNome = id => S.carteiras.find(c => c.id === id)?.nome || '';
-const cartIni = v => S.carteiras.find(c => c.id === v)?.id || S.carteiras.find(c => c.tdh_uso === (v || 'pj'))?.id || '';
-function segConta(id, v){
+// Conta padrão da PJ é o Mercado Pago (pedido do Esdras, 28/11/2026). Sem
+// isso abria na primeira em ordem alfabética, o "Dinheiro TDH", e o gasto
+// pago no Mercado Pago ia para o caixa em dinheiro sem ninguém perceber.
+const cartPadrao = k => (k === 'pj' && S.carteiras.find(c => c.tdh_uso === 'pj' && /mercado\s*pago/i.test(c.nome || '')))
+  || S.carteiras.find(c => c.tdh_uso === k);
+const cartIni = v => ehCartaoVal(v) && S.cartoes.some(c => 'cartao:' + c.id === v) ? v
+  : S.carteiras.find(c => c.id === v)?.id || cartPadrao(v || 'pj')?.id || '';
+// comCartao: só o gasto oferece o cartão. Recebimento não cai em cartão, e
+// repasse a prestador é PIX/dinheiro.
+function segConta(id, v, comCartao){
   if (!S.carteiras.length) return `<div class="seg" id="${id}">${[['pj','Conta PJ'],['pf','Minha conta (PF)']]
     .map(([k,t]) => `<button type="button" data-v="${k}" class="${(v || 'pj') === k ? 'on' : ''}" onclick="segPick(this)">${t}</button>`).join('')}</div>`;
   const sel = cartIni(v);
   const grupo = (k, t) => `<optgroup label="${t}">${S.carteiras.filter(c => c.tdh_uso === k)
     .map(c => `<option value="${c.id}"${c.id === sel ? ' selected' : ''}>${esc(c.nome)}</option>`).join('')}</optgroup>`;
-  return `<select class="in" id="${id}">${grupo('pj', 'Conta da empresa (PJ)')}${grupo('pf', 'Minha conta (PF)')}</select>`;
+  const cart = comCartao && S.cartoes.length ? `<optgroup label="Cartão de crédito (PJ)">${S.cartoes
+    .map(c => `<option value="cartao:${c.id}"${'cartao:' + c.id === sel ? ' selected' : ''}>${esc(c.nome)}</option>`).join('')}</optgroup>` : '';
+  return `<select class="in" id="${id}"${comCartao ? ` onchange="gsContaVis()"` : ''}>${grupo('pj', 'Conta da empresa (PJ)')}${cart}${grupo('pf', 'Minha conta (PF)')}</select>`;
 }
 function segPick(el){ el.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === el)); }
 // Previsto/Imprevisto. Padrão é Previsto: gasto sem marca conta como
@@ -2358,7 +2388,12 @@ const segVal = id => { const el = $(id); return el?.tagName === 'SELECT' ? (el.v
 // da PJ, e a transferência que ele tinha gerado some junto (trigger).
 // 'pj'/'pf' literal (repasse que voltou a pendente, gasto pago todo com
 // crédito) limpa a conta: o dinheiro não andou.
-const contaPatch = c => { const k = cartTipo(c), cid = c === 'pj' || c === 'pf' ? null : c;
+// Cartão: sem carteira (o dinheiro só sai quando a fatura for paga, e isso
+// é lançado no Fullfin) e com cartao_id. cartao_id só existe em tdh_gastos,
+// por isso só vai no objeto quando é cartão; o gasto zera nos outros casos.
+const contaPatch = c => { const k = cartTipo(c);
+  if (ehCartaoVal(c)) return { conta:'pj', carteira_id:null, cartao_id:c.slice(7), acerto:null, acerto_em:null };
+  const cid = c === 'pj' || c === 'pf' ? null : c;
   return k === 'pj' ? { conta:'pj', carteira_id:cid, acerto:null, acerto_em:null } : { conta:'pf', carteira_id:cid }; };
 
 // O que ainda precisa de acerto. Recebimento só depois de recebido, e
@@ -2556,7 +2591,8 @@ function modalGasto(op = {}){
     ${op.fixo ? '' : `<div class="field"><label>Estava previsto no orçamento?</label>${segImprev('gs-imprev', g ? g.imprevisto : pc.imprevisto)}
       <div class="hint">Imprevisto = compra fora do escopo orçado (ex.: lona que não estava no serviço). Não muda o lucro, só mostra quanto saiu com imprevisto.</div></div>`}
     ${gastoCreditoHtml(g, pc)}
-    <div class="field" id="gs-conta-box"><label id="gs-conta-lbl">Saiu de</label>${segConta('gs-conta', g?.carteira_id || g?.conta || pc.conta)}</div>
+    <div id="gs-conta-box"><div class="field"><label id="gs-conta-lbl">Saiu de</label>${segConta('gs-conta', g?.cartao_id ? 'cartao:' + g.cartao_id : (g?.carteira_id || g?.conta || pc.conta), true)}</div>
+      ${chipsForma('gs-forma', g?.forma_pagamento || pc.forma)}</div>
     ${g?.acerto ? `<div class="hint" style="margin:-6px 0 12px">Acerto: ${ACERTO_TXT[g.acerto]} em ${fmtData(g.acerto_em)}. <button class="lnk" style="border:0;background:none;color:var(--blue);font-weight:700;cursor:pointer;padding:0" onclick="modalAcerto('gasto','${g.id}')">Mudar</button></div>` : ''}
     <div class="btns"><button class="btn btn-p" style="flex:1" onclick="salvarGasto(${g ? `'${g.id}'` : 'null'}, ${!escolheObra ? `'${sid}'` : 'null'})">Salvar</button>
       ${g ? `<button class="btn btn-d" onclick="excluirGasto('${g.id}')">${ic('trash')}</button>` : ''}</div>`);
@@ -2579,6 +2615,8 @@ function gsContaVis(){
   const v = parseMoney(fv('gs-val')), cr = $('gs-cred-loja') && fv('gs-cred-loja') ? parseMoney(fv('gs-cred-val')) : 0;
   box.style.display = cr > 0 && cr >= v - 0.004 ? 'none' : '';
   $('gs-conta-lbl').textContent = cr > 0 ? 'O resto saiu de' : 'Saiu de';
+  // No cartão a forma é sempre Crédito: os botões só confundiriam.
+  const fb = $('gs-forma-box'); if (fb) fb.style.display = ehCartaoVal(fv('gs-conta')) ? 'none' : '';
 }
 // Bloco "usou crédito de loja?" do gasto. Só aparece se existe crédito com
 // saldo (ou se este gasto já usa crédito / a voz falou de crédito).
@@ -2619,8 +2657,12 @@ async function salvarGasto(gid, sidPreso){
   row.imprevisto = !!row.servico_id && $('gs-imprev')?.querySelector('button.on')?.dataset.v === '1';
   row.credito_loja = credLoja ? (saldosLoja().find(x => x.chave === lojaChave(credLoja))?.nome || credLoja) : null;
   row.credito_valor = credLoja ? credVal : 0;
+  // Forma vai para o Fullfin junto com a conta. Pago todo com crédito não
+  // saiu de conta nenhuma: sem forma (e sem conta, logo abaixo).
+  row.forma_pagamento = row.cartao_id ? 'Crédito' : chipSel('gs-forma');
+  row.cartao_id = row.cartao_id || null;
   // Pago todo com crédito: não saiu de conta nenhuma, então não há acerto PF.
-  if (row.credito_valor >= v - 0.004) Object.assign(row, contaPatch('pj'));
+  if (row.credito_valor >= v - 0.004) Object.assign(row, contaPatch('pj'), { forma_pagamento:null, cartao_id:null });
   let novo = null;
   const ok = await act(async () => {
     if (gid) { const [n] = await db.upd('tdh_gastos', eqId(gid), row); Object.assign(S.gastos.find(x => x.id === gid), n); }
@@ -3090,7 +3132,7 @@ function vFinalizar(r){
   const faltaReceb = rs.filter(x => !x.recebido_em), faltaRep = vs.filter(v => v.repasse_status !== 'pago');
   const lucro = recebido - t.gastoReal - t.repasse;
   const pode = !faltaReceb.length && !faltaRep.length;
-  const conta = x => `<span class="badge ${x.conta === 'pf' ? 'b-yel' : 'b-gray'}">${x.conta === 'pf' ? 'PF' : 'PJ'}${x.carteira_id && cartNome(x.carteira_id) ? ' · ' + esc(cartNome(x.carteira_id)) : ''}</span>`;
+  const conta = x => `<span class="badge ${x.conta === 'pf' ? 'b-yel' : 'b-gray'}">${x.conta === 'pf' ? 'PF' : 'PJ'}${x.cartao_id ? ' · cartão ' + esc(S.cartoes.find(c => c.id === x.cartao_id)?.nome || '') : x.carteira_id && cartNome(x.carteira_id) ? ' · ' + esc(cartNome(x.carteira_id)) : ''}</span>`;
   return `
   <a class="back" href="#/serv/${s.id}">${ic('left')} ${esc(s.descricao)}</a>
   <div class="pg-head"><div><h2 class="pg">Revisar e finalizar</h2>
@@ -3196,6 +3238,8 @@ function finMes(mes){
 // Saldo que deveria estar na conta PJ, desde o começo. Não tem saldo
 // inicial próprio: se a conta já tinha dinheiro, lance uma transferência
 // "Você → PJ" com esse valor e a descrição "Saldo inicial".
+// Compra no cartão da PJ já desconta aqui no dia da compra: é dinheiro da
+// PJ comprometido com a fatura (o pagamento da fatura é lançado no Fullfin).
 function saldoPJ(){
   const soma = (a, f) => a.reduce((t,x) => t + num(f(x)), 0);
   return soma(S.receb.filter(r => r.conta === 'pj' && r.recebido_em && servExiste(r.servico_id)), r => r.valor)
