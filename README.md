@@ -101,6 +101,23 @@ Estrutura comentada em `previmater-ops/_sql/tdh_03_financeiro.sql`.
 - Recebido nunca é mexido. Pela voz, valor diferente do previsto agora
   é baixa parcial (antes sobrescrevia o previsto).
 
+## Extras dentro do serviço (v1.17.0)
+
+- **"+ Extra"** na tela do serviço: o que o cliente pediu a mais na mesma
+  obra (ex.: motor da cobertura retrátil do Jhonatan, R$ 600), com valor e
+  material previsto.
+- Quem soma no `valor_cobrado` e no `custo_material` do serviço é o banco
+  (trigger, por diferença), não o app. Assim lucro, finalizar, Fullfin e o
+  aviso "Lançado X, mas vale Y" continuam iguais. Antes a saída era editar
+  o valor cobrado na mão e o histórico do que foi pedido se perdia.
+- Extra é da mesma obra e sai na mesma nota. Pedido com cobrança ou nota
+  próprias (ex.: Setup) é serviço novo.
+- Repasse não sobe sozinho: se o extra usa Jeier ou ajudante, lance em
+  "+ Prestador".
+- Serviço finalizado trava valor e exclusão dos extras.
+
+SQL: `previmater-ops/_sql/tdh_12_extras.sql`.
+
 ## Finalizar serviço e Fullfin (v1.4.0)
 
 - **Finalizar serviço** abre a tela "Revisar e finalizar": tudo que entrou,

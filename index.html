@@ -451,7 +451,7 @@ const ESDRAS_TERC = 'bc9ada70-7a26-4320-ac78-1f9dd208a0da';
 // e o orçamento 653 já saiu com eles.
 const EMPRESA = { nome:'Esdras de Oliveira Almeida', whats:'(41) 9 9866-5095', insta:'@trabalhodehomem.cwb',
   slogan:'Reparos, instalações e manutenção · Curitiba e região' };
-const APP_VER = '1.16.0';
+const APP_VER = '1.17.0';
 
 /* ═══ Modo invisível (Concierge) — 11/11/2026 ═════════════════════════
    O Concierge abre este app escondido (iframe, ?situacao=1) só para montar
@@ -643,7 +643,7 @@ const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" aria-hid
    Volume pequeno (um negócio, uma pessoa): carrega tudo no login e
    recarrega só a tabela que mudou. Evita consulta a cada tela. */
 const S = {
-  cfg:null, clientes:[], prestadores:[], orcs:[], itens:[], servicos:[], agendas:[], receb:[], vinc:[], gastos:[], transf:[], creditos:[], resgates:[],
+  cfg:null, clientes:[], prestadores:[], orcs:[], itens:[], servicos:[], agendas:[], receb:[], vinc:[], gastos:[], transf:[], creditos:[], resgates:[], extras:[],
   dil:[], blq:[], dilOk:true, carteiras:[], cartoes:[],
 };
 const TAB = {
@@ -655,6 +655,9 @@ const TAB = {
   creditos:['tdh_creditos_loja','&order=data.asc,created_at.asc'],
   // Crédito trocado por dinheiro (16/11/2026): baixa a loja sem mexer em obra.
   resgates:['tdh_creditos_resgates','&order=data.asc,created_at.asc'],
+  // Extras (06/12/2026): o que o cliente pede a mais dentro do serviço.
+  // O banco soma valor e material no tdh_servicos (tdh_12_extras.sql).
+  extras:['tdh_servico_extras','&order=data.asc,created_at.asc'],
 };
 async function load(...keys){
   await Promise.all(keys.map(async k => { S[k] = await db.sel(TAB[k][0], TAB[k][1]) || []; }));
@@ -703,6 +706,7 @@ const itensDe = oid => S.itens.filter(i => i.orcamento_id === oid).sort((a,b) =>
 const agendasDe = sid => S.agendas.filter(a => a.servico_id === sid).sort((a,b) => (a.data+(a.horario_inicio||'')).localeCompare(b.data+(b.horario_inicio||'')));
 const recebDe = sid => S.receb.filter(r => r.servico_id === sid);
 const vincDe = sid => S.vinc.filter(v => v.servico_id === sid);
+const extrasDe = sid => S.extras.filter(x => x.servico_id === sid);
 const gastosDe = sid => S.gastos.filter(g => g.servico_id === sid).sort((a,b) => a.data.localeCompare(b.data));
 // Dia que conta na agenda: o serviço existe e não foi cancelado.
 const agAtiva = a => { const s = serv(a.servico_id); return !!s && s.status !== 'cancelado'; };
@@ -1997,7 +2001,8 @@ function vServ(r){
   const s = serv(r.id);
   if (!s) return `<a class="back" href="#/servicos">${ic('left')} Serviços</a><div class="card empty">Serviço não encontrado.</div>`;
   const c = cliente(s.cliente_id), o = s.orcamento_id ? orc(s.orcamento_id) : null, t = totaisServ(s.id);
-  const ag = agendasDe(s.id), rs = recebDe(s.id), vs = vincDe(s.id), gs = gastosDe(s.id);
+  const ag = agendasDe(s.id), rs = recebDe(s.id), vs = vincDe(s.id), gs = gastosDe(s.id), xs = extrasDe(s.id);
+  const totExtra = xs.reduce((t,x) => t + num(x.valor), 0);
   const end = [s.endereco, s.bairro, s.cidade].filter(Boolean).join(', ');
   const fin = !!s.finalizado_em;
   const wa = c?.whatsapp ? waLink(c.whatsapp) : null;
@@ -2029,6 +2034,13 @@ function vServ(r){
     <div class="t">${horaFaixa(a)}</div><div class="m">${fmtDataLonga(a.data)} · bloqueado no Diligências</div></div>${ic('edit')}</button>`).join('')
     : `<div class="empty">Nenhum dia marcado. <button class="lnk" style="border:0;background:none;color:var(--blue);font-weight:700;cursor:pointer" onclick="modalAgenda('${s.id}')">Marcar agora</button></div>`}</div>
 
+  <div class="sec">Extras <small style="font-weight:600;color:var(--text3);text-transform:none;letter-spacing:0">pedidos a mais</small> ${fin ? '' : `<button class="lnk" onclick="modalExtra('${s.id}')">+ Extra</button>`}</div>
+  <div class="list">${xs.length ? xs.map(x => `<button class="row" onclick="modalExtra('${s.id}','${x.id}')"><div class="main">
+      <div class="t">${esc(x.descricao)}</div>
+      <div class="m">${fmtData(x.data)}${num(x.material_previsto) > 0 ? ` · material previsto <span class="money">${money(x.material_previsto)}</span>` : ''}</div></div>
+      <div class="r val">+ ${m$(x.valor)}</div></button>`).join('')
+    : `<div class="empty">O cliente pediu algo a mais na mesma obra? Lance aqui: soma no valor do serviço e entra na nota.</div>`}</div>
+
   <div class="sec">Recebimentos do cliente ${fin ? '' : `<button class="lnk" onclick="modalReceb('${s.id}')">+ Lançar</button>`}</div>
   <div class="list">${rs.length ? rs.map(x => `<div class="row" style="cursor:default"><div class="main" onclick="modalReceb('${s.id}','${x.id}')" style="cursor:pointer">
       <div class="t">${esc(x.descricao)} · <span class="money">${money(x.valor)}</span></div>
@@ -2054,6 +2066,8 @@ function vServ(r){
 
   <div class="sec">Resumo</div>
   <div class="card"><table class="sumtab">
+    ${totExtra > 0 ? `<tr><td style="color:var(--text3)">Serviço original</td><td class="money" style="color:var(--text3)">${money(num(s.valor_cobrado) - totExtra)}</td></tr>
+    <tr><td style="color:var(--text3)">Extras (${xs.length})</td><td class="money" style="color:var(--text3)">+ ${money(totExtra)}</td></tr>` : ''}
     <tr><td>Cobrado do cliente</td><td class="money">${money(s.valor_cobrado)}</td></tr>
     ${t.temGasto
       ? `<tr><td>Gastos da obra</td><td class="neg money">− ${money(t.gastoReal)}</td></tr>${t.devol ? `<tr><td style="color:var(--text3);padding-left:14px">já descontados ${money(t.devol)} devolvidos em crédito</td><td></td></tr>` : ''}${t.gastoImprev ? `<tr><td style="color:var(--red);padding-left:14px">dos quais imprevistos</td><td class="money" style="color:var(--red)">${money(t.gastoImprev)}</td></tr>` : ''}`
@@ -2098,7 +2112,7 @@ async function salvarServ(sid){
 }
 function excluirServ(sid){
   confirmar('Excluir serviço', 'Apaga o serviço, os dias, os recebimentos, os repasses e os gastos dele, e libera os bloqueios no Diligências. Se só não vai mais acontecer, prefira <b>Cancelado</b>: o histórico fica.', 'Excluir de vez', async () => {
-    const ok = await act(async () => { await db.del('tdh_servicos', eqId(sid)); await load('servicos','agendas','receb','vinc','orcs','gastos','transf'); return true; });
+    const ok = await act(async () => { await db.del('tdh_servicos', eqId(sid)); await load('servicos','agendas','receb','vinc','orcs','gastos','transf','extras'); return true; });
     if (ok) go('#/servicos');
   }, true);
 }
@@ -2267,6 +2281,49 @@ async function lancarDiferenca(sid){
   const s = serv(sid), t = totaisServ(sid), v = Math.round((num(s.valor_cobrado) - t.lancado)*100)/100;
   const ok = await act(async () => { S.receb.push(...await db.ins('tdh_recebimentos', { servico_id:sid, descricao:'Saldo', valor:v })); return true; }, 'Diferença lançada.');
   if (ok) rerender();
+}
+
+// Extras (06/12/2026)
+// Extra = pedido a mais na MESMA obra, que sai na mesma nota. Pedido com
+// cobrança ou nota próprias (ex.: Setup, que cobra cada serviço separado)
+// é serviço novo. Quem soma no valor cobrado e no material previsto do
+// serviço é o banco (trigger tdh_extras_soma), por diferença: aqui só se
+// grava o extra e se relê o serviço. Repasse NÃO sobe sozinho: se o extra
+// usa Jeier ou ajudante, lance em "+ Prestador".
+function modalExtra(sid, xid){
+  const x = xid ? S.extras.find(e => e.id === xid) : null, fin = !!serv(sid)?.finalizado_em;
+  openModal(x ? 'Editar extra' : 'Novo extra', `
+    <div class="field"><label>O que o cliente pediu a mais</label><input class="in" id="ex-desc" value="${esc(x?.descricao || '')}" placeholder="Ex.: motor da cobertura retrátil"></div>
+    <div class="f2"><div class="field"><label>Valor cobrado (R$)</label><input class="in num" id="ex-val" inputmode="numeric" data-money value="${moneyIn(x?.valor)}" ${fin ? 'disabled' : ''}></div>
+      <div class="field"><label>Material previsto (R$)</label><input class="in num" id="ex-mat" inputmode="numeric" data-money value="${moneyIn(x?.material_previsto)}" ${fin ? 'disabled' : ''} placeholder="0,00"></div></div>
+    <div class="field"><label>Data</label><input class="in" type="date" id="ex-data" value="${x?.data || hoje()}"></div>
+    <div class="hint" style="font-size:12.5px;color:var(--text3);margin-bottom:12px">Soma no valor do serviço. Se o extra usa Jeier ou ajudante, lance o repasse em "+ Prestador".${fin ? ' Serviço finalizado: valor travado.' : ''}</div>
+    <div class="btns"><button class="btn btn-p" style="flex:1" onclick="salvarExtra('${sid}', ${x ? `'${x.id}'` : 'null'})">Salvar</button>
+      ${x && !fin ? `<button class="btn btn-d" onclick="excluirExtra('${x.id}')">${ic('trash')}</button>` : ''}</div>`);
+}
+// O trigger mudou valor_cobrado/custo_material no banco: relê o serviço
+// para a tela não mostrar o valor antigo.
+async function releServ(sid){
+  const [n] = await db.sel('tdh_servicos', '&id=eq.' + encodeURIComponent(sid)) || [];
+  if (n) Object.assign(serv(sid), n);
+}
+async function salvarExtra(sid, xid){
+  const desc = fv('ex-desc').trim(), v = parseMoney(fv('ex-val'));
+  if (!desc) return toast('Diga o que foi pedido a mais.', true);
+  if (!(v > 0) && !xid) return toast('Coloque o valor do extra.', true);
+  const row = { descricao:desc, data:fv('ex-data') || hoje() };
+  if (!serv(sid)?.finalizado_em) { row.valor = v; row.material_previsto = parseMoney(fv('ex-mat')); }
+  const ok = await act(async () => {
+    if (xid) { const [n] = await db.upd('tdh_servico_extras', eqId(xid), row); Object.assign(S.extras.find(e => e.id === xid), n); }
+    else S.extras.push(...await db.ins('tdh_servico_extras', { ...row, servico_id:sid }));
+    await releServ(sid); return true; }, xid ? 'Extra salvo.' : 'Extra lançado. O valor do serviço subiu.');
+  if (ok) { closeModal(); rerender(); }
+}
+function excluirExtra(xid){
+  const x = S.extras.find(e => e.id === xid);
+  confirmar('Excluir extra', `Tira <b class="money">${money(x.valor)}</b> do valor do serviço.`, 'Excluir', async () => {
+    const ok = await act(async () => { await db.del('tdh_servico_extras', eqId(xid)); S.extras = S.extras.filter(e => e.id !== xid); await releServ(x.servico_id); return true; });
+    if (ok) { closeModal(); rerender(); } }, true);
 }
 
 // Prestadores no serviço
