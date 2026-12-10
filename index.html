@@ -451,7 +451,7 @@ const ESDRAS_TERC = 'bc9ada70-7a26-4320-ac78-1f9dd208a0da';
 // e o orçamento 653 já saiu com eles.
 const EMPRESA = { nome:'Esdras de Oliveira Almeida', whats:'(41) 9 9866-5095', insta:'@trabalhodehomem.cwb',
   slogan:'Reparos, instalações e manutenção · Curitiba e região' };
-const APP_VER = '1.17.0';
+const APP_VER = '1.18.0';
 
 /* ═══ Modo invisível (Concierge) — 11/11/2026 ═════════════════════════
    O Concierge abre este app escondido (iframe, ?situacao=1) só para montar
@@ -1179,6 +1179,8 @@ function vOrc(r){
     </div>
     ${ed ? `<div class="sug" style="margin:-4px 0 10px" id="ent-sug"></div>` : ''}
     <div class="field"><label>Execução</label><textarea class="in" data-o="texto_execucao" ${dis}>${esc(o.texto_execucao || '')}</textarea></div>
+    <div class="field"><label>Pagamento</label><textarea class="in" data-o="texto_pagamento" ${dis} placeholder="Ex.: R$ 1.500 em até 5x sem juros no cartão ou R$ 1.350 à vista no PIX ou dinheiro.">${esc(o.texto_pagamento || '')}</textarea>
+      <div class="hint">Vazio = texto automático (entrada e saldo). A chave PIX sai no fim do mesmo jeito.</div></div>
     <div class="field"><label>Garantia</label><textarea class="in" data-o="texto_garantia" ${dis}>${esc(o.texto_garantia || '')}</textarea>
       <div class="hint">{garantia} vira o número de dias.</div></div>
     <div class="field"><label>Imprevistos e serviços adicionais</label><textarea class="in" data-o="texto_imprevistos" ${dis}>${esc(o.texto_imprevistos || '')}</textarea></div>
@@ -1463,7 +1465,7 @@ function aprovarOrc(oid, pre){
 async function duplicarOrc(oid){
   const o = orc(oid), its = itensDe(oid);
   const novo = await act(async () => {
-    const campos = ['cliente_id','cliente_nome','local_servico','subtitulo','validade_dias','garantia_dias','entrada_valor','texto_execucao','texto_garantia','texto_imprevistos'];
+    const campos = ['cliente_id','cliente_nome','local_servico','subtitulo','validade_dias','garantia_dias','entrada_valor','texto_execucao','texto_pagamento','texto_garantia','texto_imprevistos'];
     const row = { status:'rascunho' }; campos.forEach(k => row[k] = o[k]);
     const [n] = await db.ins('tdh_orcamentos', row);
     if (its.length) {
@@ -1577,6 +1579,9 @@ function impMontar(d){
     texto_execucao: impTxt(o.texto_execucao) || cfg.texto_execucao || null,
     texto_garantia: impTxt(o.texto_garantia) || cfg.texto_garantia || null,
     texto_imprevistos: impTxt(o.texto_imprevistos) || cfg.texto_imprevistos || null,
+    // Sem padrão na Configuração: cada cliente tem condição própria. Vazio
+    // deixa o PDF montar o texto automático de entrada e saldo.
+    texto_pagamento: impTxt(o.texto_pagamento),
     observacoes_internas: [impTxt(o.observacoes_internas), 'Importado do Claude em ' + fmtData(hoje()) + '.'].filter(Boolean).join('\n'),
   };
 
@@ -1726,7 +1731,11 @@ async function montarPdf(oid, root){
   poe(ctx, `<div class="pdf-h2">CONDIÇÕES DO ORÇAMENTO${rasc ? '' : ' Nº ' + numOrc(o)}</div>`);
   const ent = num(o.entrada_valor), cfg = S.cfg || {};
   const pix = cfg.pix_chave ? ` Pagamento via PIX, chave ${esc(cfg.pix_tipo || '')} <b>${esc(cfg.pix_chave)}</b>.` : '';
-  const pag = ent > 0 && ent < t.total
+  // Texto combinado com o cliente (cartão parcelado, desconto à vista)
+  // vence o automático: o automático só sabe de entrada e saldo, e o PDF
+  // passava a contradizer o que foi oferecido no WhatsApp.
+  const pag = o.texto_pagamento ? `${esc(o.texto_pagamento)}${pix}`
+    : ent > 0 && ent < t.total
     ? `Entrada de <b>${money(ent)}</b> na aprovação do orçamento, destinada à compra do material e à logística. Saldo de <b>${money(t.total - ent)}</b> na conclusão dos serviços.${pix}`
     : `Pagamento de <b>${money(t.total)}</b> na conclusão dos serviços.${pix}`;
   const blocos = [

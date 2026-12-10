@@ -178,3 +178,13 @@ o valor combinado na conversa.
 | `icon-*.png`, `favicon.png`, `apple-touch-icon.png` | Ícones gerados a partir do símbolo |
 
 O que ficou combinado e ainda não foi feito está em `BACKLOG.md`.
+
+## Condições de pagamento no orçamento (v1.18.0)
+
+Campo **Pagamento** em Orçamento → Condições (coluna `tdh_orcamentos.texto_pagamento`,
+criada por `previmater-ops/_sql/tdh_13_texto_pagamento.sql`).
+
+- Vazio: o PDF monta o texto automático de sempre (entrada e saldo, ou pagamento na conclusão).
+- Preenchido: o texto substitui o automático no PDF, e a chave PIX continua no fim. Serve para
+  oferecer cartão parcelado e preço à vista diferente do total.
+- Duplicar orçamento leva o texto junto. Importar do Claude aceita `orcamento.texto_pagamento`.
