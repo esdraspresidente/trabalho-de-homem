@@ -451,7 +451,7 @@ const ESDRAS_TERC = 'bc9ada70-7a26-4320-ac78-1f9dd208a0da';
 // e o orçamento 653 já saiu com eles.
 const EMPRESA = { nome:'Esdras de Oliveira Almeida', whats:'(41) 9 9866-5095', insta:'@trabalhodehomem.cwb',
   slogan:'Reparos, instalações e manutenção · Curitiba e região' };
-const APP_VER = '1.18.0';
+const APP_VER = '1.19.0';
 
 /* ═══ Modo invisível (Concierge) — 11/11/2026 ═════════════════════════
    O Concierge abre este app escondido (iframe, ?situacao=1) só para montar
@@ -3621,7 +3621,8 @@ function vClientes(){
     .sort((x,y) => nomeC(x).localeCompare(nomeC(y)));
   return `
   <a class="back" href="#/mais">${ic('left')} Mais</a>
-  <div class="pg-head"><h2 class="pg">Clientes e contatos</h2></div>
+  <div class="pg-head"><h2 class="pg">Clientes e contatos</h2>
+    <button class="btn btn-sm btn-s" onclick="modalExportar()">${ic('share')} Exportar</button></div>
   <div class="search">${ic('search')}<input class="in" placeholder="Buscar nome, bairro, telefone, observação" value="${esc(cliBusca)}" oninput="cliBusca=this.value;filtraCli()"></div>
   <div class="seg" style="margin-bottom:12px">${Object.entries(CLI_F).map(([k,[t,f]]) =>
     `<button class="${k === cliFiltro ? 'on' : ''}" onclick="cliFiltro='${k}';rerender()">${t} · ${S.clientes.filter(f).length}</button>`).join('')}</div>
@@ -3632,6 +3633,51 @@ function vClientes(){
       <div class="r">${naFila(c) ? quandoRet(c) : ic('right')}</div></div>`; }).join('')
     : '<div class="empty">Nenhum contato.</div>'}</div>
   <div style="height:64px"></div><button class="btn btn-p fab" onclick="modalCliente(null, null, { status:'conversando', proximo_contato:addDias(hoje(), 2) })">${ic('plus')} Novo contato</button>`;
+}
+/* ── Exportar clientes (v1.19.0) ──────────────────────────────────────
+   Sai o cadastro inteiro, não só o filtro da tela: lista pela metade sem
+   aviso faria alguém ficar de fora. CPF/CNPJ não sai de propósito: a lista
+   costuma ser colada em conversa, e lá ele não tem uso. */
+function expLinhas(){
+  return S.clientes.map(c => {
+    const d = foneBase(c.whatsapp), ok = d.length >= 10;
+    // "Fez serviço" vem da obra executada ou finalizada, não do status do
+    // contato: "Fechado" também marca quem aprovou e ainda não foi atendido.
+    const ss = S.servicos.filter(x => x.cliente_id === c.id && x.status !== 'cancelado');
+    const sit = ss.some(x => x.status === 'executado' || x.finalizado_em) ? 'Fez serviço'
+      : ss.length ? 'Serviço aprovado, ainda não feito'
+      : S.orcs.some(o => o.cliente_id === c.id) ? 'Só orçamento' : 'Só contato';
+    return { nome:c.nome || 'Sem nome', fone:ok ? foneFmt(d) : (c.whatsapp || ''), link:ok ? waLink(d) : '', sit,
+      status:ST_CLI[c.status]?.[0] || c.status || '', bairro:c.bairro || '', cidade:c.cidade || '', nao:c.nao_contatar ? 'Sim' : '' };
+  }).sort((a,b) => a.nome.localeCompare(b.nome));
+}
+function modalExportar(){
+  const l = expLinhas(), sem = l.filter(x => !x.link).length;
+  openModal('Exportar clientes', `
+    <p style="color:var(--text2);margin:-6px 0 14px">${l.length} cadastro(s), com nome, telefone, link do WhatsApp e se fez serviço ou só orçamento.${sem ? ` ${sem} sem telefone completo.` : ''}</p>
+    <button class="btn btn-p btn-w" onclick="expCopiar()">${ic('copy')} Copiar lista</button>
+    <button class="btn btn-s btn-w" style="margin-top:8px" onclick="expPlanilha()">${ic('file')} Planilha (CSV)</button>`);
+}
+async function expCopiar(){
+  await copiar(expLinhas().map(x => [x.nome, x.fone || 'sem telefone', x.sit, x.link, x.nao ? 'NÃO CONTATAR' : ''].filter(Boolean).join(' | ')).join('\n'));
+  closeModal();
+}
+async function expPlanilha(){
+  // Texto que começa com = + - @ vira fórmula no Excel; o apóstrofo impede.
+  const cel = v => { let t = String(v ?? ''); if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+  const cab = ['Nome','WhatsApp','Link','Situação','Status do contato','Bairro','Cidade','Não contatar'];
+  const lin = expLinhas().map(x => [x.nome, x.fone, x.link, x.sit, x.status, x.bairro, x.cidade, x.nao]);
+  // Ponto e vírgula e BOM: é assim que o Excel em português abre com as
+  // colunas separadas e os acentos certos.
+  const csv = '\ufeff' + [cab, ...lin].map(r => r.map(cel).join(';')).join('\r\n');
+  const nome = `clientes-trabalho-de-homem-${hoje()}.csv`;
+  const blob = new Blob([csv], { type:'text/csv;charset=utf-8' }), file = new File([blob], nome, { type:'text/csv' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files:[file] })) await navigator.share({ files:[file], title:nome });
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+    closeModal();
+  } catch(e) { if (e.name !== 'AbortError') toast('Não consegui gerar a planilha.', true); }
 }
 function filtraCli(){ const v = cliBusca; render(); const inp = document.querySelector('.search input'); if (inp) { inp.focus(); inp.setSelectionRange(v.length, v.length); } }
 function vCliente(r){

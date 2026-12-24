@@ -179,6 +179,13 @@ o valor combinado na conversa.
 
 O que ficou combinado e ainda não foi feito está em `BACKLOG.md`.
 
+## Exportar clientes (v1.19.0)
+
+Mais → Clientes e contatos → Exportar. Copia a lista ou gera planilha CSV com o
+cadastro inteiro: nome, telefone, link do WhatsApp, situação (fez serviço,
+aprovado e ainda não feito, só orçamento, só contato) e "não contatar". CPF/CNPJ
+não sai. Só lê o que já está na tela, não grava nada.
+
 ## Condições de pagamento no orçamento (v1.18.0)
 
 Campo **Pagamento** em Orçamento → Condições (coluna `tdh_orcamentos.texto_pagamento`,
